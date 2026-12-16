@@ -1,19 +1,27 @@
 #include <graphics.h>
+#include <conio.h>
 #include <cstdlib>
 #include <cstring>
 #include <cmath>
 
 int W, H;
 struct Col { int r, g, b; };
-
+bool nightMode = false;
 Col mk(int r, int g, int b) { Col c; c.r = r; c.g = g; c.b = b; return c; }
 
 int clampi(int v) { return v < 0 ? 0 : (v > 255 ? 255 : v); }
 
+// [NIGHT] تغميق + tint ازرق بالليل
 int C(Col c, float f = 1.0f)
 {
-    return COLOR(clampi((int)(c.r * f)), clampi((int)(c.g * f)), clampi((int)(c.b * f)));
+    float r = c.r * f, g = c.g * f, b = c.b * f;
+    if (nightMode) { r *= 0.30f; g *= 0.38f; b *= 0.62f; }
+    return COLOR(clampi((int)r), clampi((int)g), clampi((int)b));
 }
+
+// [NIGHT] الابيض كمان بيتغمّق بالليل
+#undef WHITE
+#define WHITE (C(mk(255, 255, 255)))
 
 bool sameColor(int a, int b)
 {
@@ -76,8 +84,7 @@ void roundRectF(int x1, int y1, int x2, int y2, int r, int c)
     fillellipse(x2 - r, y2 - r, r, r);
 }
 
-/* filled polygon : outline with moveto / lineto, then floodfill inside it.
-   The seed point is the average of the corners unless one is given.     */
+/* filled polygon : outline with moveto / lineto, then floodfill inside it. */
 void polygonFill(int n, int *p, int c, int sx = -1, int sy = -1)
 {
     setcolor(c);
@@ -128,6 +135,89 @@ void textAt(int x, int y, const char *s, int font, int size, int col, int bk,
     outtextxy(x, y, (char *)s);
 }
 
+/* [NIGHT] توهّج حوالين مصدر ضوء (بالليل بس) */
+void glow(int cx, int cy, int r, Col tint)
+{
+    if (!nightMode) return;
+    for (int y = cy - r; y <= cy + r; y++)
+        for (int x = cx - r; x <= cx + r; x++) {
+            if (x < 0 || y < 0 || x >= W || y >= H) continue;
+            int dx = x - cx, dy = y - cy;
+            float d = sqrt((float)(dx * dx + dy * dy));
+            if (d >= r) continue;
+            float k = 1.0f - d / r;
+            k = k * k * 0.9f;
+            int p = getpixel(x, y);
+            putpixel(x, y, COLOR(clampi(RED_VALUE(p)   + (int)(tint.r * k)),
+                                 clampi(GREEN_VALUE(p) + (int)(tint.g * k)),
+                                 clampi(BLUE_VALUE(p)  + (int)(tint.b * k))));
+        }
+}
+
+
+/*  [TRAFFIC] Traffic Light class (زميلك) + دعم الليل                  */
+
+class TrafficLight {
+private:
+    int x, y;
+    const char *state;
+
+    int boxColor;
+    int borderColor;
+
+    int redOff, yellowOff, greenOff;
+    int redOn, yellowOn, greenOn;
+
+public:
+    TrafficLight(int posX, int posY, const char *initialState = "GREEN")
+        : x(posX), y(posY), state(initialState)
+    {
+        boxColor    = C(mk(31, 41, 55));
+        borderColor = WHITE;
+
+        redOff    = C(mk(69, 10, 10));
+        yellowOff = C(mk(66, 32, 6));
+        greenOff  = C(mk(5, 46, 22));
+
+        // [NIGHT] اللمبات المضيئة بتضل ساطعة بالليل
+        redOn     = nightMode ? COLOR(255, 70, 70)  : C(mk(239, 68, 68));
+        yellowOn  = nightMode ? COLOR(255, 225, 40) : C(mk(250, 204, 21));
+        greenOn   = nightMode ? COLOR(50, 240, 120) : C(mk(34, 197, 94));
+    }
+
+    void setState(const char *newState)
+    {
+        state = newState;
+        draw();
+    }
+
+    void draw()
+    {
+        int redColor    = redOff;
+        int yellowColor = yellowOff;
+        int greenColor  = greenOff;
+
+        if (strcmp(state, "RED") == 0) {
+            redColor = redOn;
+        } else if (strcmp(state, "YELLOW") == 0) {
+            yellowColor = yellowOn;
+        } else if (strcmp(state, "GREEN") == 0) {
+            greenColor = greenOn;
+        }
+
+        /* Traffic light housing rectangle */
+        rectF(x - 8, y - 22, x + 8, y + 22, boxColor);
+        setcolor(borderColor);
+        normalLine();
+        rectangle(x - 8, y - 22, x + 8, y + 22);
+
+        /* Red, yellow, and green lamps */
+        circleF(x, y - 14, 5, redColor);
+        circleF(x, y,      5, yellowColor);
+        circleF(x, y + 14, 5, greenColor);
+    }
+};
+
 
 /*  Areas where trees must not be planted                              */
 
@@ -159,7 +249,6 @@ bool isFree(int x, int y, int r)
 
 void drawGrass()
 {
-    /* background colour + clear screen (lecture: setbkcolor, cleardevice) */
     setbkcolor(C(C_GRASS));
     cleardevice();
 
@@ -168,7 +257,6 @@ void drawGrass()
         float f = 0.86f + (rand() % 26) / 100.0f;
         ellipseF(x, y, 3 + rand() % 7, 2 + rand() % 4, C(C_GRASS, f));
     }
-    /* fine grass texture with single pixels */
     for (int i = 0; i < 9000; i++) {
         float f = (rand() % 2) ? 0.8f : 1.15f;
         putpixel(rand() % W, rand() % H, C(C_GRASS, f));
@@ -177,9 +265,9 @@ void drawGrass()
 
 void drawTree(int x, int y, int r)
 {
-    float t = 0.9f + (rand() % 20) / 100.0f;          /* small tone variation */
-    ellipseF(x + r / 3, y + r - 2, r, r / 3 + 1, C(mk(70, 112, 45)));   /* shadow */
-    rectF(x - 2, y + r / 2, x + 2, y + r + 2, C(mk(105, 72, 40)));      /* trunk  */
+    float t = 0.9f + (rand() % 20) / 100.0f;
+    ellipseF(x + r / 3, y + r - 2, r, r / 3 + 1, C(mk(70, 112, 45)));
+    rectF(x - 2, y + r / 2, x + 2, y + r + 2, C(mk(105, 72, 40)));
     circleF(x, y, r, C(mk(38, 98, 34), t));
     circleF(x - r / 3, y - r / 5, r * 7 / 10, C(mk(56, 128, 42), t));
     circleF(x + r / 3, y - r / 6, r * 65 / 100, C(mk(52, 120, 40), t));
@@ -193,7 +281,9 @@ void drawBush(int x, int y, int r)
     circleF(x - 1, y - 1, r - 2, C(mk(70, 140, 52)));
     int flowers[4][3] = { {235, 120, 170}, {190, 120, 220}, {250, 215, 60}, {250, 250, 250} };
     int k = rand() % 4;
-    if (rand() % 2) circleF(x + rand() % 5 - 2, y - rand() % 3, 1, COLOR(flowers[k][0], flowers[k][1], flowers[k][2]));
+    // [NIGHT] الازهار كمان بتمر على C()
+    if (rand() % 2) circleF(x + rand() % 5 - 2, y - rand() % 3, 1,
+                            C(mk(flowers[k][0], flowers[k][1], flowers[k][2])));
 }
 
 void hedgeRow(int x1, int x2, int y)
@@ -210,12 +300,12 @@ const int RA_X1 = 365, RA_X2 = 425;         /* left vertical road    */
 const int RB_X1 = 775, RB_X2 = 835;         /* right vertical road   */
 const int RBT_X = 600, RBT_Y = 355;         /* roundabout centre     */
 
-void crosswalkV(int x1, int x2, int y1, int y2)    /* stripes across a vertical road */
+void crosswalkV(int x1, int x2, int y1, int y2)
 {
     for (int x = x1 + 3; x + 4 < x2; x += 8) rectF(x, y1, x + 4, y2, WHITE);
 }
 
-void crosswalkH(int y1, int y2, int x1, int x2)    /* stripes across a horizontal road */
+void crosswalkH(int y1, int y2, int x1, int x2)
 {
     for (int y = y1 + 3; y + 4 < y2; y += 8) rectF(x1, y, x2, y + 4, WHITE);
 }
@@ -224,7 +314,6 @@ void drawRoads()
 {
     int sw = 8;
 
-    /* sidewalks : paving tiles = HATCH_FILL drawn over the background colour */
     setbkcolor(C(C_SIDEWALK));
     setcolor(C(C_SIDEWALK));
     setfillstyle(HATCH_FILL, C(C_SIDEWALK, 0.9f));
@@ -234,18 +323,15 @@ void drawRoads()
     bar(RB_X1 - sw, 0, RB_X2 + sw, BOT_Y2);
     fillellipse(RBT_X, RBT_Y, 66, 66);
 
-    /* asphalt */
     rectF(0, MAIN_Y1, W, MAIN_Y2, C(C_ASPHALT));
     rectF(0, BOT_Y1, W, BOT_Y2, C(C_ASPHALT));
     rectF(RA_X1, 0, RA_X2, BOT_Y2, C(C_ASPHALT));
     rectF(RB_X1, 0, RB_X2, BOT_Y2, C(C_ASPHALT));
     circleF(RBT_X, RBT_Y, 58, C(C_ASPHALT));
 
-    /* roundabout outer curb */
     setcolor(C(C_SIDEWALK, 0.8f));
     circle(RBT_X, RBT_Y, 59);
 
-    /* main road : white edge lines + yellow centre dashes */
     int segs[4][2] = { {0, RA_X1}, {RA_X2, 538}, {662, RB_X1}, {RB_X2, W} };
     for (int i = 0; i < 4; i++) {
         lineC(segs[i][0], MAIN_Y1 + 4, segs[i][1], MAIN_Y1 + 4, C(mk(220, 220, 220)), THICK_WIDTH);
@@ -253,7 +339,6 @@ void drawRoads()
         dashLine(segs[i][0] + 6, RBT_Y, segs[i][1] - 6, RBT_Y, C(C_YELLOW), CENTER_DASH, THICK_WIDTH);
     }
 
-    /* vertical roads and bottom road : white lane dashes */
     int ax = (RA_X1 + RA_X2) / 2, bx = (RB_X1 + RB_X2) / 2;
     dashLine(ax, 0, ax, MAIN_Y1 - 24, WHITE, LANE_DASH, THICK_WIDTH);
     dashLine(ax, MAIN_Y2 + 26, ax, BOT_Y1 - 4, WHITE, LANE_DASH, THICK_WIDTH);
@@ -261,7 +346,6 @@ void drawRoads()
     dashLine(bx, MAIN_Y2 + 26, bx, BOT_Y1 - 4, WHITE, LANE_DASH, THICK_WIDTH);
     dashLine(0, (BOT_Y1 + BOT_Y2) / 2, W, (BOT_Y1 + BOT_Y2) / 2, WHITE, LANE_DASH, THICK_WIDTH);
 
-    /* crosswalks */
     crosswalkV(RA_X1, RA_X2, MAIN_Y1 - 20, MAIN_Y1 - 6);
     crosswalkV(RA_X1, RA_X2, MAIN_Y2 + 6, MAIN_Y2 + 20);
     crosswalkV(RB_X1, RB_X2, MAIN_Y1 - 20, MAIN_Y1 - 6);
@@ -269,7 +353,6 @@ void drawRoads()
     crosswalkH(MAIN_Y1, MAIN_Y2, 500, 516);
     crosswalkH(MAIN_Y1, MAIN_Y2, 684, 700);
 
-    /* asphalt texture : getpixel finds the asphalt, putpixel adds grain */
     int asphalt = C(C_ASPHALT);
     for (int i = 0; i < 25000; i++) {
         int x = rand() % W, y = rand() % H;
@@ -277,7 +360,6 @@ void drawRoads()
             putpixel(x, y, C(C_ASPHALT, (rand() % 2) ? 0.88f : 1.12f));
     }
 
-    /* roundabout island : grass, white curb (circle), bushes and a tree */
     circleF(RBT_X, RBT_Y, 35, C(mk(96, 158, 62)));
     setcolor(C(mk(235, 235, 232)));
     setlinestyle(SOLID_LINE, 0, THICK_WIDTH);
@@ -289,7 +371,6 @@ void drawRoads()
     }
     drawTree(RBT_X, RBT_Y - 4, 20);
 
-    /* keep trees away from all roads */
     block(0, MAIN_Y1 - sw - 2, W, MAIN_Y2 + sw + 2);
     block(0, BOT_Y1 - sw - 2, W, BOT_Y2 + sw + 2);
     block(RA_X1 - sw - 2, 0, RA_X2 + sw + 2, BOT_Y2);
@@ -300,31 +381,29 @@ void drawRoads()
 
 /*  Vehicles    */
 
-/* car seen from the front (parked in the bays) */
 void drawParkedCar(int cx, int top, Col col)
 {
-    ellipseF(cx, top + 44, 19, 4, C(mk(90, 92, 96)));                 /* shadow  */
-    rectF(cx - 17, top + 39, cx - 12, top + 46, BLACK);                /* wheels  */
+    ellipseF(cx, top + 44, 19, 4, C(mk(90, 92, 96)));
+    rectF(cx - 17, top + 39, cx - 12, top + 46, BLACK);
     rectF(cx + 12, top + 39, cx + 17, top + 46, BLACK);
-    roundRectF(cx - 17, top + 16, cx + 17, top + 42, 5, C(col));       /* body    */
+    roundRectF(cx - 17, top + 16, cx + 17, top + 42, 5, C(col));
     int cab[8] = { cx - 11, top + 1, cx + 11, top + 1, cx + 15, top + 20, cx - 15, top + 20 };
     polygonFill(4, cab, C(col, 0.85f));
-    roundRectF(cx - 10, top, cx + 10, top + 8, 3, C(col, 1.15f));     /* roof    */
+    roundRectF(cx - 10, top, cx + 10, top + 8, 3, C(col, 1.15f));
     int ws[8] = { cx - 10, top + 9, cx + 10, top + 9, cx + 14, top + 20, cx - 14, top + 20 };
-    polygonFill(4, ws, C(mk(42, 52, 68)));                             /* glass   */
-    lineC(cx - 6, top + 11, cx - 9, top + 18, C(mk(140, 160, 185)));  /* glare   */
-    rectF(cx - 19, top + 18, cx - 16, top + 21, C(col, 0.7f));         /* mirrors */
+    polygonFill(4, ws, C(mk(42, 52, 68)));
+    lineC(cx - 6, top + 11, cx - 9, top + 18, C(mk(140, 160, 185)));
+    rectF(cx - 19, top + 18, cx - 16, top + 21, C(col, 0.7f));
     rectF(cx + 16, top + 18, cx + 19, top + 21, C(col, 0.7f));
-    lineC(cx - 14, top + 30, cx + 14, top + 30, C(col, 0.75f));        /* hood    */
-    rectF(cx - 15, top + 32, cx - 8, top + 35, C(mk(250, 250, 235)));  /* lights  */
+    lineC(cx - 14, top + 30, cx + 14, top + 30, C(col, 0.75f));
+    rectF(cx - 15, top + 32, cx - 8, top + 35, C(mk(250, 250, 235)));
     rectF(cx + 8, top + 32, cx + 15, top + 35, C(mk(250, 250, 235)));
-    rectF(cx - 6, top + 33, cx + 6, top + 37, C(mk(35, 35, 40)));      /* grille  */
+    rectF(cx - 6, top + 33, cx + 6, top + 37, C(mk(35, 35, 40)));
     setcolor(C(mk(90, 90, 95)));
     rectangle(cx - 6, top + 33, cx + 6, top + 37);
-    rectF(cx - 16, top + 39, cx + 16, top + 42, C(col, 0.6f));         /* bumper  */
+    rectF(cx - 16, top + 39, cx + 16, top + 42, C(col, 0.6f));
 }
 
-/* car seen from the side (driving on the main road) */
 void drawRoadCar(int x, int y, Col col)
 {
     ellipseF(x, y + 9, 21, 4, C(mk(45, 47, 52)));
@@ -334,16 +413,17 @@ void drawRoadCar(int x, int y, Col col)
     polygonFill(4, win, C(mk(170, 195, 215)));
     lineC(x + 1, y - 9, x + 1, y - 3, C(col, 0.85f));
     roundRectF(x - 20, y - 4, x + 20, y + 7, 4, C(col));
-    rectF(x + 17, y - 2, x + 20, y + 1, C(mk(255, 245, 200)));
+    // [NIGHT] ضو امامي مضيء + توهّج
+    rectF(x + 17, y - 2, x + 20, y + 1, nightMode ? COLOR(255, 255, 210) : C(mk(255, 245, 200)));
     rectF(x - 20, y - 2, x - 18, y + 1, C(mk(200, 30, 30)));
     circleF(x - 11, y + 7, 4, BLACK);
     circleF(x + 11, y + 7, 4, BLACK);
-    setcolor(C(mk(160, 160, 160)));                                    /* rims */
+    setcolor(C(mk(160, 160, 160)));
     circle(x - 11, y + 7, 1);
     circle(x + 11, y + 7, 1);
+    glow(x + 26, y - 1, 22, mk(255, 240, 180));
 }
 
-/* EV car icon (front view) used on signs and banner */
 void drawCarIcon(int cx, int cy, int s, int col, int bg)
 {
     int cab[8] = { cx - s * 6 / 10, cy - s / 10, cx - s * 4 / 10, cy - s * 6 / 10,
@@ -363,23 +443,53 @@ void drawCarIcon(int cx, int cy, int s, int col, int bg)
 
 /*  Charging station        */
 
-int ledX[40], ledY[40], nLed = 0;          /* charger status lights (blink) */
+int ledX[40], ledY[40], nLed = 0;
+// [CHARGER] تقدّم الشحن وحالة كل شاحن (مشغول / متاح)
+int chargeProgress[40] = {0};
+bool ledBusy[40] = {false};
+
+// [CHARGER] لون خلفية شاشة الشاحن (بالليل ازرق مضيء شوي)
+int screenBgColor()
+{
+    return nightMode ? COLOR(15, 55, 70) : C(mk(30, 45, 55));
+}
 
 void drawCharger(int x, int y)
 {
-    rectF(x - 6, y + 25, x + 6, y + 28, C(mk(90, 95, 100)));            /* base     */
-    roundRectF(x - 6, y - 1, x + 6, y + 26, 3, C(mk(70, 80, 90)));       /* outline  */
-    roundRectF(x - 5, y, x + 5, y + 25, 3, C(mk(232, 235, 238)));        /* body     */
-    rectF(x - 3, y + 4, x + 3, y + 11, C(mk(0, 168, 190)));              /* screen   */
+    rectF(x - 6, y + 25, x + 6, y + 28, C(mk(90, 95, 100)));
+    roundRectF(x - 6, y - 1, x + 6, y + 26, 3, C(mk(70, 80, 90)));
+    roundRectF(x - 5, y, x + 5, y + 25, 3, C(mk(232, 235, 238)));
+
+    // [CHARGER] خلفية الشاشة + الاطار (شريط الشحن بينرسم بالحلقة)
+    rectF(x - 3, y + 4, x + 3, y + 11, screenBgColor());
     setcolor(C(mk(60, 70, 80)));
     rectangle(x - 3, y + 4, x + 3, y + 11);
-    rectF(x - 3, y + 14, x + 3, y + 15, C(mk(60, 200, 90)));             /* status   */
-    ledX[nLed] = x; ledY[nLed] = y + 14; nLed++;
+    chargeProgress[nLed] = 0;
 
-    /* charging cable : two quarter arcs */
+    rectF(x - 3, y + 14, x + 3, y + 15, C(mk(60, 200, 90)));
+    ledX[nLed] = x; ledY[nLed] = y + 14; ledBusy[nLed] = false; nLed++;
+
     setcolor(C(mk(20, 20, 22)));
     arc(x + 5, y + 25, 0, 90, 9);
     arc(x + 5, y + 25, 270, 360, 9);
+
+    // [NIGHT] توهّج الشاشة بالليل
+    glow(x, y + 8, 12, mk(0, 120, 140));
+}
+
+// [CHARGER] شريط تقدّم الشحن على شاشة الشاحن
+void drawChargingProgress(int x, int y, int progress)
+{
+    int progressColor = nightMode ? COLOR(60, 230, 100) : C(mk(60, 200, 90));
+
+    rectF(x - 3, y + 4, x + 3, y + 11, screenBgColor());
+
+    int width = progress * 6 / 100;
+    if (width > 0)
+        rectF(x - 3, y + 7, x - 3 + width, y + 9, progressColor);
+
+    setcolor(C(mk(60, 70, 80)));
+    rectangle(x - 3, y + 4, x + 3, y + 11);
 }
 
 void drawSolarCanopy(int x1, int x2, int y1, int y2)
@@ -389,11 +499,9 @@ void drawSolarCanopy(int x1, int x2, int y1, int y2)
     int panel[8] = { x1 + 7, y1, x2 - 7, y1, x2, y2, x1, y2 };
     polygonFill(4, panel, C(C_SOLAR));
 
-    /* reflection */
     int refl[8] = { x1 + 30, y1 + 1, x1 + 60, y1 + 1, x1 + 52, y2 - 1, x1 + 18, y2 - 1 };
     polygonFill(4, refl, C(C_SOLAR, 1.25f));
 
-    /* grid of solar cells */
     int cells = 10;
     for (int i = 1; i < cells; i++) {
         int xt = x1 + 7 + (x2 - x1 - 14) * i / cells;
@@ -403,24 +511,21 @@ void drawSolarCanopy(int x1, int x2, int y1, int y2)
     int ym = (y1 + y2) / 2;
     lineC(x1 + 4, ym, x2 - 4, ym, C(mk(95, 135, 200)));
 
-    /* beam under the panels */
     rectF(x1, y2 + 1, x2, y2 + 5, C(mk(226, 229, 232)));
     rectF(x1, y2 + 6, x2, y2 + 7, C(C_TEAL));
 }
 
 void drawStationSign(int x1, int y1, int x2, int y2)
 {
-    /* concrete base as a small 3D block */
     setcolor(C(mk(90, 95, 100)));
     setfillstyle(SOLID_FILL, C(mk(130, 135, 140)));
     bar3d(x1 - 3, y2 - 4, x2 - 1, y2 + 2, 4, 1);
 
     roundRectF(x1, y1, x2, y2, 5, C(C_TEAL, 0.75f));
     roundRectF(x1 + 2, y1 + 2, x2 - 2, y2 - 6, 4, C(C_TEAL));
-    rectF(x1 + 2, y1 + 6, x1 + 5, y2 - 10, C(mk(50, 165, 145)));         /* highlight */
+    rectF(x1 + 2, y1 + 6, x1 + 5, y2 - 10, C(mk(50, 165, 145)));
     int cx = (x1 + x2) / 2;
     drawCarIcon(cx, y1 + 30, 10, WHITE, C(C_TEAL));
-    /* plug + cable above the car */
     lineC(cx + 6, y1 + 22, cx + 9, y1 + 13, WHITE);
     lineC(cx + 9, y1 + 13, cx + 4, y1 + 10, WHITE);
     rectF(cx - 2, y1 + 8, cx + 4, y1 + 12, WHITE);
@@ -428,12 +533,11 @@ void drawStationSign(int x1, int y1, int x2, int y2)
     lineC(cx - 5, y1 + 11, cx - 2, y1 + 11, WHITE);
 }
 
-/* station label : the box width comes from textwidth */
 void drawLabel(int cx, int cy, const char *s)
 {
     settextstyle(BOLD_FONT, HORIZ_DIR, 2);
     int hw = textwidth((char *)s) / 2 + 12;
-    int hh = 12;   /* fixed half-height: some libbgi builds have no textheight() */
+    int hh = 12;
     roundRectF(cx - hw - 2, cy - hh - 2, cx + hw + 2, cy + hh + 2, 6, C(mk(110, 120, 130)));
     roundRectF(cx - hw, cy - hh, cx + hw, cy + hh, 5, C(C_NAVY));
     textAt(cx, cy + 1, s, BOLD_FONT, 2, WHITE, C(C_NAVY));
@@ -443,12 +547,10 @@ const int LOT_W = 250, LOT_H = 125;
 
 void drawStation(int lx, int ty, const char *label)
 {
-    /* lot + curb */
     roundRectF(lx - 5, ty - 5, lx + LOT_W + 5, ty + LOT_H + 5, 15, C(mk(214, 214, 208)));
     roundRectF(lx, ty, lx + LOT_W, ty + LOT_H, 12, C(C_LOT));
     rectF(lx + 52, ty + 26, lx + 238, ty + 58, C(C_CONCRETE));
 
-    /* parking bays : white lines (line + moveto/lineto) */
     int bx = lx + 56, bw = 44, by1 = ty + 58, by2 = ty + 118;
     setcolor(WHITE);
     setlinestyle(SOLID_LINE, 0, THICK_WIDTH);
@@ -457,7 +559,6 @@ void drawStation(int lx, int ty, const char *label)
     lineto(bx + 4 * bw, by2);
     normalLine();
 
-    /* the empty bay: green EV painted spot with a lightning bolt */
     int ex = bx + 2 * bw;
     rectF(ex + 6, by1 + 10, ex + bw - 6, by2 - 8, C(mk(56, 150, 120)));
     setcolor(C(mk(120, 200, 170)));
@@ -465,28 +566,22 @@ void drawStation(int lx, int ty, const char *label)
     int bolt[12] = { ex + 25, by1 + 15, ex + 15, by1 + 32, ex + 22, by1 + 32,
                      ex + 18, by1 + 46, ex + 30, by1 + 27, ex + 23, by1 + 27 };
     polygonFill(6, bolt, WHITE, ex + 21, by1 + 24);
-    floodfill(ex + 24, by1 + 33, WHITE);              /* lower half of the bolt */
+    floodfill(ex + 24, by1 + 33, WHITE);
 
-    /* canopy posts */
     rectF(lx + 60, ty + 20, lx + 64, ty + 56, C(mk(185, 190, 195)));
     rectF(lx + 226, ty + 20, lx + 230, ty + 56, C(mk(185, 190, 195)));
 
-    /* chargers (one per bay) */
     for (int i = 0; i < 4; i++) drawCharger(bx + i * bw + 14, ty + 28);
 
-    /* cars : blue, white, (empty), black */
     drawParkedCar(bx + 0 * bw + bw / 2, by1 + 8, mk(30, 70, 170));
     drawParkedCar(bx + 1 * bw + bw / 2, by1 + 8, mk(236, 238, 240));
     drawParkedCar(bx + 3 * bw + bw / 2, by1 + 8, mk(32, 34, 38));
 
-    /* solar roof */
     drawSolarCanopy(lx + 52, lx + 238, ty - 6, ty + 20);
 
-    /* station sign + label */
     drawStationSign(lx + 10, ty - 14, lx + 44, ty + 60);
     drawLabel(lx + 145, ty - 26, label);
 
-    /* hedges & flowers along the front of the lot */
     hedgeRow(lx + 6, lx + LOT_W - 6, ty + LOT_H + 13);
 
     block(lx - 10, ty - 44, lx + LOT_W + 10, ty + LOT_H + 20);
@@ -503,7 +598,7 @@ void routePath(int n, int *p)
     for (int i = 1; i < n; i++) lineto(p[2 * i], p[2 * i + 1]);
     normalLine();
 
-    for (int i = 0; i < n - 1; i++) {                 /* no trees on the routes */
+    for (int i = 0; i < n - 1; i++) {
         int x1 = p[2 * i], y1 = p[2 * i + 1], x2 = p[2 * i + 2], y2 = p[2 * i + 3];
         if (x1 > x2) { int t = x1; x1 = x2; x2 = t; }
         if (y1 > y2) { int t = y1; y1 = y2; y2 = t; }
@@ -513,30 +608,29 @@ void routePath(int n, int *p)
 
 void drawRoutes()
 {
-    int r1[] = { 232, 300, 350, 300, 350, 156, 868, 156 };          /* S1 -> S2 -> S3 */
+    int r1[] = { 232, 300, 350, 300, 350, 156, 868, 156 };
     routePath(4, r1);
-    int r2[] = { 1124, 156, 1124, 300, 990, 300 };                  /* S3 */
+    int r2[] = { 1124, 156, 1124, 300, 990, 300 };
     routePath(3, r2);
-    int r3[] = { 469, 156, 469, 300, 520, 300 };                    /* S2 */
+    int r3[] = { 469, 156, 469, 300, 520, 300 };
     routePath(3, r3);
-    int r4[] = { 240, 447, 318, 447, 318, 598, 889, 598, 889, 447, 960, 447 };  /* S4-S5-S6 */
+    int r4[] = { 240, 447, 318, 447, 318, 598, 889, 598, 889, 447, 960, 447 };
     routePath(6, r4);
-    int r5[] = { 462, 598, 462, 447, 560, 447 };                    /* S5 left  */
+    int r5[] = { 462, 598, 462, 447, 560, 447 };
     routePath(3, r5);
-    int r6[] = { 728, 598, 728, 447, 670, 447 };                    /* S5 right */
+    int r6[] = { 728, 598, 728, 447, 670, 447 };
     routePath(3, r6);
 }
 
 
-/*  Buildings : bar3d gives the front, the roof and the side;          */
-/*  floodfill paints the roof and the side in their own shades.        */
+/*  Buildings                                                          */
 
 void building3D(int x, int y, int w, int h, int depth, Col wall, Col roof, int edge)
 {
-    int dy = depth / 2;                 /* bar3d raises the top by depth/2 */
-    int fy = y + dy;                    /* top of the front face           */
+    int dy = depth / 2;
+    int fy = y + dy;
 
-    rectF(x + 6, fy + h + 1, x + w + depth + 4, fy + h + 6, C(mk(80, 120, 55)));  /* shadow */
+    rectF(x + 6, fy + h + 1, x + w + depth + 4, fy + h + 6, C(mk(80, 120, 55)));
 
     setcolor(edge);
     normalLine();
@@ -544,9 +638,9 @@ void building3D(int x, int y, int w, int h, int depth, Col wall, Col roof, int e
     bar3d(x, fy, x + w, fy + h, depth, 1);
 
     setfillstyle(SOLID_FILL, C(roof));
-    floodfill(x + w / 2, fy - 2, edge);                /* roof  */
+    floodfill(x + w / 2, fy - 2, edge);
     setfillstyle(SOLID_FILL, C(wall, 0.78f));
-    floodfill(x + w + 2, fy + h / 2, edge);            /* side  */
+    floodfill(x + w + 2, fy + h / 2, edge);
 
     block(x - 4, y - 4, x + w + depth + 6, fy + h + 8);
 }
@@ -558,20 +652,20 @@ void drawBuilding(int x, int y, int w, int h, int depth, Col wall, Col roof,
     building3D(x, y, w, h, depth, wall, roof, edge);
     int fy = y + depth / 2;
 
-    /* roof-top A/C units as tiny 3D boxes */
     setcolor(C(mk(120, 122, 125)));
     setfillstyle(SOLID_FILL, C(mk(175, 177, 180)));
     bar3d(x + depth / 2 + 4, fy - depth / 4 - 2, x + depth / 2 + 14, fy - depth / 4 + 2, 3, 1);
     if (w > 60)
         bar3d(x + w - 8, fy - depth / 4 - 2, x + w + 2, fy - depth / 4 + 2, 3, 1);
 
-    /* windows */
     int gx = (w - 10) / cols, gy = (h - 8) / rows;
+    // [NIGHT] الشبابيك مضيئة بالليل
+    int winCol = nightMode ? COLOR(255, 215, 120) : C(win);
     for (int r = 0; r < rows; r++)
         for (int c = 0; c < cols; c++) {
             int wx = x + 6 + c * gx, wy = fy + 6 + r * gy;
-            rectF(wx, wy, wx + gx - 5, wy + gy - 6, C(win));
-            rectF(wx, wy, wx + (gx - 5) / 2, wy + 2, C(win, 1.3f));
+            rectF(wx, wy, wx + gx - 5, wy + gy - 6, winCol);
+            rectF(wx, wy, wx + (gx - 5) / 2, wy + 2, nightMode ? COLOR(255, 235, 170) : C(win, 1.3f));
             setcolor(C(wall, 0.7f));
             rectangle(wx, wy, wx + gx - 5, wy + gy - 6);
         }
@@ -582,7 +676,6 @@ void drawGlassOffice(int x, int y, int w, int h, int depth)
     building3D(x, y, w, h, depth, mk(205, 205, 200), mk(140, 143, 147), C(mk(95, 98, 102)));
     int fy = y + depth / 2;
 
-    /* glass curtain wall */
     int n = 8, cw = (w - 16) / n;
     for (int c = 0; c < n; c++) {
         int cx = x + 8 + c * cw;
@@ -592,7 +685,6 @@ void drawGlassOffice(int x, int y, int w, int h, int depth)
             lineC(cx, fy + 6 + r * (h - 28) / 4, cx + cw - 4, fy + 6 + r * (h - 28) / 4,
                   C(mk(190, 195, 200)));
     }
-    /* entrance */
     int ex = x + w / 2;
     rectF(ex - 24, fy + h - 24, ex + 24, fy + h - 20, C(mk(230, 230, 228)));
     rectF(ex - 16, fy + h - 20, ex + 16, fy + h, C(mk(40, 60, 85)));
@@ -602,31 +694,28 @@ void drawGlassOffice(int x, int y, int w, int h, int depth)
 
 void drawFountain(int cx, int cy)
 {
-    /* paved path + plaza with a tile pattern (HATCH_FILL) */
     setbkcolor(C(mk(224, 213, 186)));
     setcolor(C(mk(224, 213, 186)));
     setfillstyle(HATCH_FILL, C(mk(206, 194, 165)));
     bar(cx - 8, cy, cx + 8, cy + 60);
     fillellipse(cx, cy, 60, 27);
 
-    ellipseF(cx, cy, 40, 17, C(mk(190, 192, 195)));                       /* rim   */
+    ellipseF(cx, cy, 40, 17, C(mk(190, 192, 195)));
     setcolor(C(mk(150, 152, 156)));
     ellipse(cx, cy, 0, 360, 40, 17);
-    ellipseF(cx, cy, 36, 14, C(mk(90, 175, 215)));                        /* water */
+    ellipseF(cx, cy, 36, 14, C(mk(90, 175, 215)));
     ellipseF(cx - 6, cy - 2, 22, 7, C(mk(140, 205, 235)));
-    setcolor(C(mk(180, 225, 245)));                                       /* ripples */
+    setcolor(C(mk(180, 225, 245)));
     ellipse(cx, cy + 1, 0, 360, 28, 10);
-    ellipseF(cx, cy, 9, 4, C(mk(200, 202, 205)));                         /* basin */
+    ellipseF(cx, cy, 9, 4, C(mk(200, 202, 205)));
     rectF(cx - 2, cy - 14, cx + 2, cy, C(mk(200, 202, 205)));
 
-    /* water jets : elliptical arcs */
     setcolor(C(mk(235, 245, 255)));
     ellipse(cx, cy - 3, 0, 180, 24, 13);
     ellipse(cx, cy - 3, 0, 180, 15, 13);
     ellipse(cx, cy - 3, 0, 180, 7, 13);
     circleF(cx, cy - 17, 3, C(mk(240, 248, 255)));
 
-    /* benches */
     setcolor(C(mk(90, 55, 30)));
     setfillstyle(SOLID_FILL, C(mk(130, 85, 45)));
     bar3d(cx - 58, cy - 33, cx - 42, cy - 30, 3, 1);
@@ -641,11 +730,10 @@ void drawPond(int x, int y)
     ellipseF(x + 48, y + 40, 48, 32, C(mk(64, 150, 165)));
     ellipseF(x + 70, y + 20, 30, 20, C(mk(64, 150, 165)));
     ellipseF(x + 40, y + 34, 26, 12, C(mk(110, 185, 195)));
-    setcolor(C(mk(140, 200, 210)));                                       /* ripples */
+    setcolor(C(mk(140, 200, 210)));
     ellipse(x + 40, y + 34, 200, 340, 30, 16);
     ellipse(x + 60, y + 48, 200, 340, 18, 8);
 
-    /* gazebo */
     int gx = x + 62, gy = y + 96;
     ellipseF(gx + 3, gy + 14, 18, 5, C(mk(80, 120, 55)));
     rectF(gx - 13, gy, gx + 13, gy + 12, C(mk(235, 230, 220)));
@@ -654,10 +742,11 @@ void drawPond(int x, int y)
     block(x - 6, y - 4, W, y + 115);
 }
 
+// [NIGHT] لمبة مضيئة (ما بتتغمّق)
 void drawStreetLamp(int x, int y)
 {
     lineC(x, y, x, y - 14, C(mk(60, 62, 66)), THICK_WIDTH);
-    circleF(x, y - 15, 3, C(mk(250, 240, 190)));
+    circleF(x, y - 15, 3, nightMode ? COLOR(255, 240, 170) : C(mk(250, 240, 190)));
     circleF(x, y + 1, 2, C(mk(60, 62, 66)));
 }
 
@@ -665,15 +754,13 @@ void drawCafe(int x, int y)
 {
     drawBuilding(x, y, 96, 48, 22, mk(225, 190, 140), mk(190, 125, 85), 1, 4, mk(70, 95, 120));
     int fy = y + 11;
-    rectF(x + 40, fy + 26, x + 56, fy + 48, C(mk(90, 60, 40)));          /* door */
+    rectF(x + 40, fy + 26, x + 56, fy + 48, C(mk(90, 60, 40)));
 
-    /* striped awning : LINE_FILL pattern */
     setbkcolor(C(mk(245, 235, 215)));
     setcolor(C(mk(160, 60, 45)));
     setfillstyle(LINE_FILL, C(mk(190, 70, 55)));
     bar(x, fy + 1, x + 96, fy + 6);
 
-    /* patio umbrellas : striped with pieslice */
     for (int i = 0; i < 3; i++) {
         int ux = x + 18 + i * 34, uy = y + 86;
         ellipseF(ux + 4, uy + 9, 15, 4, C(mk(150, 130, 100)));
@@ -695,13 +782,13 @@ void drawLeaf(int cx, int cy, int s, int col)
 {
     int pts[40];
     int n = 0;
-    for (int i = 0; i <= 9; i++) {               /* upper edge */
+    for (int i = 0; i <= 9; i++) {
         float t = i / 9.0f;
         float px = -s + 2 * s * t, py = -sin(t * 3.14159f) * s * 0.5f;
         pts[n++] = cx + (int)((px + py) * 0.707f);
         pts[n++] = cy + (int)((-px + py) * 0.707f);
     }
-    for (int i = 9; i >= 0; i--) {               /* lower edge */
+    for (int i = 9; i >= 0; i--) {
         float t = i / 9.0f;
         float px = -s + 2 * s * t, py = sin(t * 3.14159f) * s * 0.5f;
         pts[n++] = cx + (int)((px + py) * 0.707f);
@@ -724,25 +811,21 @@ void drawLegend()
     int ink = C(mk(35, 40, 48));
     int ix = x1 + 22, tx = x1 + 70;
 
-    /* main roads */
     int y = y1 + 50;
     roundRectF(ix - 14, y - 7, ix + 30, y + 7, 3, C(C_ASPHALT));
     dashLine(ix - 10, y, ix + 27, y, WHITE, LANE_DASH, NORM_WIDTH);
     textAt(tx, y, "Main Roads", SANS_SERIF_FONT, 1, ink, bg, LEFT_TEXT, CENTER_TEXT);
 
-    /* connection routes */
     y += 27;
     dashLine(ix - 14, y, ix + 30, y, C(C_YELLOW), ROUTE_DASH, THICK_WIDTH);
     textAt(tx, y, "Connection Routes", SANS_SERIF_FONT, 1, ink, bg, LEFT_TEXT, CENTER_TEXT);
 
-    /* charger */
     y += 27;
     roundRectF(ix + 2, y - 11, ix + 14, y + 11, 3, C(C_TEAL));
     rectF(ix + 5, y - 7, ix + 11, y - 1, WHITE);
     rectF(ix + 7, y + 2, ix + 9, y + 7, WHITE);
     textAt(tx, y, "Charger", SANS_SERIF_FONT, 1, ink, bg, LEFT_TEXT, CENTER_TEXT);
 
-    /* trees */
     y += 27;
     rectF(ix + 7, y + 2, ix + 9, y + 10, C(mk(105, 72, 40)));
     circleF(ix + 8, y - 2, 8, C(mk(45, 120, 40)));
@@ -758,7 +841,6 @@ void drawBanner()
     roundRectF(x1, y1, x2, y2, 16, C(mk(120, 130, 140)));
     roundRectF(x1 + 3, y1 + 3, x2 - 3, y2 - 3, 14, bg);
 
-    /* green EV car + plug icon (cable drawn with arc) */
     int g = C(C_EVGREEN);
     drawCarIcon(345, 728, 28, g, bg);
     setcolor(g);
@@ -769,7 +851,6 @@ void drawBanner()
     lineC(390, 684, 390, 676, g, THICK_WIDTH);
     lineC(397, 684, 397, 676, g, THICK_WIDTH);
 
-    /* title : the biggest text size that still fits (textwidth) */
     const char *title = "SMART EV CHARGING STATIONS";
     int size = 6;
     settextstyle(BOLD_FONT, HORIZ_DIR, size);
@@ -778,9 +859,8 @@ void drawBanner()
         settextstyle(BOLD_FONT, HORIZ_DIR, size);
     }
     textAt(660, 704, title, BOLD_FONT, size, WHITE, bg);
-    textAt(661, 704, title, BOLD_FONT, size, WHITE, bg);    /* bold effect */
+    textAt(661, 704, title, BOLD_FONT, size, WHITE, bg);
 
-    /* subtitle with green lines on both sides */
     const char *sub = "Six Public Charging Stations";
     settextstyle(SANS_SERIF_FONT, HORIZ_DIR, 2);
     int half = textwidth((char *)sub) / 2;
@@ -793,7 +873,6 @@ void drawBanner()
 
 void drawNorthArrow(int cx, int cy)
 {
-    /* right half : black outline (moveto/lineto) filled white with floodfill */
     setcolor(BLACK);
     setlinestyle(SOLID_LINE, 0, THICK_WIDTH);
     moveto(cx, cy - 38);
@@ -804,7 +883,6 @@ void drawNorthArrow(int cx, int cy)
     setfillstyle(SOLID_FILL, WHITE);
     floodfill(cx + 6, cy + 15, BLACK);
 
-    /* left half : solid black */
     int left[6] = { cx, cy - 38, cx - 18, cy + 36, cx, cy + 22 };
     polygonFill(3, left, BLACK, cx - 6, cy + 15);
 
@@ -826,7 +904,6 @@ void plantTrees()
         int x = rand() % W, y = rand() % H;
         if (!isFree(x, y, r - 4)) continue;
 
-        /* getpixel : never plant on a yellow route or on asphalt */
         int p = getpixel(x, y);
         if (sameColor(p, yellow) || sameColor(p, asphalt)) continue;
 
@@ -840,7 +917,6 @@ void plantTrees()
         trees[nTrees].x = x; trees[nTrees].y = y; trees[nTrees].r = r;
         nTrees++;
     }
-    /* sort by y so nearer trees overlap farther ones */
     for (int i = 1; i < nTrees; i++) {
         TreeP t = trees[i];
         int j = i - 1;
@@ -856,23 +932,52 @@ void plantTrees()
 /* ------------------------------------------------------------------ */
 int main(int argc, char *argv[])
 {
-    /* The lecture opens the screen with:
-     *     int graphdriver = DETECT, graphmode;
-     *     initgraph(&graphdriver, &graphmode, "");
-     * which always gives a 640 x 480 screen. This drawing needs a bigger
-     * screen to keep its detail, so initwindow(width, height) is used.   */
-    initwindow(1200, 800, "Smart EV Charging Stations - BGI");
+    // النافذة بتفتح بأقصى الزاوية فوق يسار الشاشة (0, 0)
+    initwindow(1200, 800, "Smart EV Charging Stations - BGI", 0, 0);
     W = getmaxx() + 1;
     H = getmaxy() + 1;
+
+    // وضع --save بدون قائمة اختيار (نهار افتراضياً، ولليل: --save --night)
+    bool autoSave = (argc > 1 && strcmp(argv[1], "--save") == 0);
+
+    if (autoSave) {
+        nightMode = (argc > 2 && strcmp(argv[2], "--night") == 0);
+    } else {
+        // [NIGHT] شاشة اختيار الوضع
+        setbkcolor(BLACK);
+        cleardevice();
+
+        setcolor(WHITE);
+        settextstyle(BOLD_FONT, HORIZ_DIR, 3);
+        outtextxy(400, 250, "SMART EV CHARGING");
+
+        settextstyle(BOLD_FONT, HORIZ_DIR, 2);
+        outtextxy(440, 330, "SELECT MODE");
+
+        outtextxy(450, 390, "1- DAY MODE");
+        outtextxy(450, 440, "2- NIGHT MODE");
+
+        int choice = getch();
+        while (choice != '1' && choice != '2')
+            choice = getch();
+
+        nightMode = (choice == '2');
+    }
+    cleardevice();
+
     srand(2024);
 
     drawGrass();
     drawRoads();
 
-    /* reserve the overlay areas so no tree grows under them */
-    block(8, 624, 250, H);           /* legend       */
-    block(280, 660, 942, H);         /* banner       */
-    block(1140, 640, W, H);          /* north arrow  */
+    /* reserve overlay and traffic light areas before planting trees */
+    block(8, 624, 250, H);
+    block(280, 660, 942, H);
+    block(1140, 640, W, H);
+    block(340, 270, 362, 316);
+    block(432, 270, 454, 316);
+    block(746, 270, 768, 316);
+    block(842, 270, 864, 316);
 
     /* city blocks */
     drawFountain(282, 80);
@@ -899,12 +1004,24 @@ int main(int argc, char *argv[])
 
     plantTrees();
 
-    /* street lamps */
+    /* street lamps + توهّج (لازم بعد الاشجار) */
     int lampX[] = { 60, 200, 300, 470, 730, 900, 1040, 1150 };
     for (int i = 0; i < 8; i++) {
         drawStreetLamp(lampX[i], MAIN_Y1 - 2);
         drawStreetLamp(lampX[i] + 20, MAIN_Y2 + 14);
+        glow(lampX[i], MAIN_Y1 - 17, 38, mk(255, 210, 120));
+        glow(lampX[i] + 20, MAIN_Y2 - 1, 38, mk(255, 210, 120));
     }
+
+    /* [TRAFFIC] اشارات المرور (بعد تحديد nightMode عشان الالوان تطلع صح) */
+    TrafficLight tl1(351, 293, "GREEN");
+    TrafficLight tl2(443, 293, "RED");
+    TrafficLight tl3(757, 293, "RED");
+    TrafficLight tl4(853, 293, "GREEN");
+    tl1.draw();
+    tl2.draw();
+    tl3.draw();
+    tl4.draw();
 
     /* traffic */
     drawRoadCar(175, 368, mk(200, 30, 35));
@@ -916,18 +1033,68 @@ int main(int argc, char *argv[])
     drawBanner();
     drawNorthArrow(1170, 734);
 
-    if (argc > 1 && strcmp(argv[1], "--save") == 0) {
+    if (autoSave) {
         writeimagefile("output.bmp", 0, 0, W - 1, H - 1);
         closegraph();
         return 0;
     }
 
-    /* charger status lights blink until a key is pressed (kbhit / getch) */
-    bool on = true;
-    while (!kbhit()) {
-        on = !on;
-        int c = on ? C(mk(60, 200, 90)) : C(mk(25, 90, 45));
-        for (int i = 0; i < nLed; i++) rectF(ledX[i] - 3, ledY[i], ledX[i] + 3, ledY[i] + 1, c);
+    /* [CHARGER] + [TRAFFIC] الحلقة الرئيسية: كل 0.5 ثانية بتتحدّث الشواحن والاشارات */
+    int counter = 0;   // لتغيير حالة شاحن عشوائي كل 4 ثواني
+    int step = 0;      // لدورة اشارات المرور
+
+    while (!kbhit())
+    {
+        // [CHARGER] كل 4 ثواني بتتبدّل حالة شاحن عشوائي (متاح <-> مشغول)
+        if (counter >= 8)
+        {
+            // شاحن المكان الفاضي (رقم 2 بكل محطة) يضل متاح
+            int randomCharger;
+            do { randomCharger = rand() % nLed; } while (randomCharger % 4 == 2);
+            ledBusy[randomCharger] = !ledBusy[randomCharger];
+            counter = 0;
+        }
+
+        // [CHARGER] تحديث كل الشواحن
+        for (int i = 0; i < nLed; i++)
+        {
+            int lightColor;
+
+            if (ledBusy[i])
+                lightColor = nightMode ? COLOR(255, 50, 50) : C(mk(230, 30, 30));   // احمر = مشغول
+            else
+                lightColor = nightMode ? COLOR(60, 230, 100) : C(mk(60, 200, 90));  // اخضر = متاح
+
+            rectF(ledX[i] - 3, ledY[i], ledX[i] + 3, ledY[i] + 1, lightColor);
+
+            // شريط الشحن بيتقدّم بس لما الشاحن مشغول، وبيصفّر لما يصير متاح
+            if (ledBusy[i]) {
+                chargeProgress[i] += 2;
+                if (chargeProgress[i] >= 100) chargeProgress[i] = 0;
+            } else {
+                chargeProgress[i] = 0;
+            }
+
+            drawChargingProgress(ledX[i], ledY[i] - 14, chargeProgress[i]);
+        }
+
+        // [TRAFFIC] دورة 16 خطوة (كل خطوة 0.5 ثانية):
+        // A (tl1,tl4): اخضر 6 -> اصفر 2 -> احمر 8
+        // B (tl2,tl3): احمر 8 -> اخضر 6 -> اصفر 2
+        int t = step % 16;
+        const char *a, *b;
+        if (t < 6)       { a = "GREEN";  b = "RED"; }
+        else if (t < 8)  { a = "YELLOW"; b = "RED"; }
+        else if (t < 14) { a = "RED";    b = "GREEN"; }
+        else             { a = "RED";    b = "YELLOW"; }
+
+        tl1.setState(a);
+        tl4.setState(a);
+        tl2.setState(b);
+        tl3.setState(b);
+
+        step++;
+        counter++;
         delay(500);
     }
     getch();
