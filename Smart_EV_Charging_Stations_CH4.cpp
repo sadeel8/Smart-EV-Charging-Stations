@@ -3,6 +3,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <cmath>
+#include <cstdio>
 
 int W, H;
 struct Col { int r, g, b; };
@@ -622,6 +623,48 @@ void drawRoutes()
     routePath(3, r6);
 }
 
+/*  [DIST] Distance between station centres (distance formula)         */
+
+const int NST = 6;
+int stX[NST] = { 92 + LOT_W / 2, 475 + LOT_W / 2, 868 + LOT_W / 2,
+                 60 + LOT_W / 2, 470 + LOT_W / 2, 895 + LOT_W / 2 };
+int stY[NST] = { 160 + LOT_H / 2, 160 + LOT_H / 2, 160 + LOT_H / 2,
+                 455 + LOT_H / 2, 455 + LOT_H / 2, 455 + LOT_H / 2 };
+
+/* d = sqrt((x2 - x1)^2 + (y2 - y1)^2), rounded to the nearest pixel */
+int stationDist(int a, int b)
+{
+    int dx = stX[b] - stX[a], dy = stY[b] - stY[a];
+    return (int)(sqrt((double)(dx * dx + dy * dy)) + 0.5);
+}
+
+void drawDistanceLabel(int a, int b, int offX)
+{
+    char buf[32];
+    sprintf(buf, "S%d-S%d: %d px", a + 1, b + 1, stationDist(a, b));
+
+    int mx = (stX[a] + stX[b]) / 2 + offX, my = (stY[a] + stY[b]) / 2;
+    settextstyle(SANS_SERIF_FONT, HORIZ_DIR, 1);
+    int w = textwidth(buf) / 2 + 6, h = 11;   /* fixed half-height (textheight is missing in this WinBGIm build) */
+
+    roundRectF(mx - w, my - h, mx + w, my + h, 4, C(C_NAVY));
+    setcolor(C(C_YELLOW));
+    rectangle(mx - w, my - h, mx + w, my + h);
+    textAt(mx, my, buf, SANS_SERIF_FONT, 1, COLOR(255, 255, 255), C(C_NAVY));
+
+    block(mx - w, my - h, mx + w, my + h);   /* keep trees away */
+}
+
+void drawDistances()
+{
+    drawDistanceLabel(0, 1, 0);     /* S1-S2 */
+    drawDistanceLabel(1, 2, 0);     /* S2-S3 */
+    drawDistanceLabel(0, 3, 50);    /* S1-S4 (shifted to avoid the red car) */
+    drawDistanceLabel(2, 5, 0);     /* S3-S6 */
+    drawDistanceLabel(3, 4, 0);     /* S4-S5 */
+    drawDistanceLabel(4, 5, 0);     /* S5-S6 */
+}
+
 
 /*  Buildings                                                          */
 
@@ -999,6 +1042,8 @@ int main(int argc, char *argv[])
     drawStation(60, 455, "S4");
     drawStation(470, 455, "S5");
     drawStation(895, 455, "S6");
+
+    drawDistances();          /* [DIST] */
 
     drawCafe(985, 652);
 
